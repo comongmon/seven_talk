@@ -476,13 +476,26 @@
         if (react) {
             var bar = document.createElement('div');
             bar.className = 'react-bar';
-            REACTIONS.forEach(function (e) {
+            var btn = function (e, parent) {
                 var x = document.createElement('button');
                 x.type = 'button'; x.textContent = e; x.className = react.now === e ? 'on' : '';
                 x.setAttribute('aria-label', '공감 ' + e);
                 x.onclick = function () { w.hidden = true; react.pick(e); };
-                bar.appendChild(x);
-            });
+                parent.appendChild(x);
+            };
+            var quick = REACTIONS.slice();
+            if (react.now && quick.indexOf(react.now) < 0) quick[quick.length - 1] = react.now;   // 지금 단 공감은 늘 보이게
+            quick.forEach(function (e) { btn(e, bar); });
+            var more = document.createElement('button');   // ＋ → 이모지 전체
+            more.type = 'button'; more.className = 'more'; more.textContent = '＋'; more.setAttribute('aria-label', '다른 이모지');
+            more.onclick = function () {
+                b.innerHTML = '<div class="preview">다른 이모지로 공감</div>';
+                var grid = document.createElement('div');
+                grid.className = 'react-grid';
+                EMOJIS.forEach(function (e) { btn(e, grid); });
+                b.appendChild(grid);
+            };
+            bar.appendChild(more);
             b.appendChild(bar);
         }
         items.forEach(function (it) {
