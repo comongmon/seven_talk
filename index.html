@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#bacee0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f2329" media="(prefers-color-scheme: dark)">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="톡">
+<title>톡</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- 처음 설치 마법사 -->
+<section id="setup" class="setup" hidden>
+  <div class="setup-inner">
+    <h1>처음 설정</h1>
+    <p class="muted">이 기기에서 처음 열었어요. 두 가지만 넣으면 돼요.</p>
+
+    <div class="card" id="setup-token">
+      <h2><span class="num">1</span> GitHub 토큰</h2>
+      <p class="hint">GitHub → 프사 → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
+        이 저장소만 고르고, 권한은 <b>Contents</b>와 <b>Actions</b>를 <b>Read and write</b>로.</p>
+      <input id="in-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+      <button class="btn primary" id="btn-token">확인</button>
+      <p class="err" id="err-token"></p>
+    </div>
+
+    <div class="card" id="setup-key" hidden>
+      <h2><span class="num">2</span> 열쇠</h2>
+      <div id="key-new" hidden>
+        <p class="hint">대화·설정·사진을 잠그는 열쇠예요. 처음 한 번만 만들어요.</p>
+        <button class="btn primary" id="btn-newkey">새 열쇠 만들기</button>
+        <div id="key-made" hidden>
+          <div class="keybox" id="key-text"></div>
+          <button class="btn" id="btn-copykey">복사</button>
+          <ol class="steps">
+            <li>저장소 <b>Settings → Secrets and variables → Actions → New repository secret</b></li>
+            <li>Name: <code>VAULT_KEY</code>, Secret: 위 열쇠 → Add secret</li>
+            <li>메모장 등에도 <b>꼭 따로 보관</b>하세요. 잃어버리면 대화를 못 열어요.</li>
+          </ol>
+          <label class="check"><input type="checkbox" id="chk-key"> Secret에 넣고 따로 보관했어요</label>
+          <button class="btn primary" id="btn-keydone" disabled>다음</button>
+        </div>
+      </div>
+      <div id="key-paste" hidden>
+        <p class="hint">이미 다른 기기에서 만든 열쇠가 있어요. 그 열쇠를 붙여 넣어 주세요.</p>
+        <input id="in-key" type="password" autocomplete="off" spellcheck="false" placeholder="열쇠 붙여넣기">
+        <button class="btn primary" id="btn-pastekey">확인</button>
+      </div>
+      <p class="err" id="err-key"></p>
+    </div>
+  </div>
+</section>
+
+<!-- 앱 -->
+<div id="app" class="app" hidden>
+
+  <!-- 채팅 -->
+  <section id="tab-chat" class="tab">
+    <header class="topbar chat-top">
+      <div class="who" id="chat-who"><div class="avatar" id="top-avatar"></div><span id="top-name"></span></div>
+      <div class="actions">
+        <button class="icon" id="btn-search" aria-label="검색"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
+        <button class="icon" id="btn-favs" aria-label="하트 모아 보기"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></button>
+        <button class="icon" id="btn-reload" aria-label="새로 고침"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>
+      </div>
+    </header>
+    <div class="msgs" id="msgs"></div>
+    <form class="composer" id="composer" autocomplete="off">
+      <button type="button" class="icon plus" id="btn-photo" aria-label="사진"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <input type="file" id="file-photo" accept="image/*" hidden>
+      <textarea id="input" rows="1" placeholder="메시지 입력"></textarea>
+      <button type="submit" class="send" id="btn-send" aria-label="보내기"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>
+  </section>
+
+  <!-- 편지 -->
+  <section id="tab-letters" class="tab" hidden>
+    <header class="topbar"><button class="icon back" id="btn-letter-back" hidden aria-label="뒤로"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="letters-title">편지</h1></header>
+    <div class="scroll" id="letters"></div>
+  </section>
+
+  <!-- 설정 -->
+  <section id="tab-settings" class="tab" hidden>
+    <header class="topbar"><h1>설정</h1></header>
+    <div class="scroll" id="settings"></div>
+    <div class="savebar" id="savebar" hidden>
+      <button class="btn" id="btn-revert">되돌리기</button>
+      <button class="btn primary" id="btn-save">저장</button>
+    </div>
+  </section>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="chat" class="on"><svg viewBox="0 0 24 24"><path d="M12 4c4.97 0 9 3.13 9 7s-4.03 7-9 7c-.8 0-1.6-.08-2.35-.24L5 20l1.1-3.6C4.18 15.1 3 13.17 3 11c0-3.87 4.03-7 9-7z"/></svg><span>채팅</span></button>
+    <button data-tab="letters"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5 12 13l8.5-6.5"/></svg><span>편지</span></button>
+    <button data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span>설정</span></button>
+  </nav>
+</div>
+
+<!-- 꾹 누르기 메뉴 -->
+<div class="sheet-wrap" id="sheet" hidden><div class="sheet" id="sheet-body"></div></div>
+<!-- 작은 창 -->
+<div class="modal-wrap" id="modal" hidden><div class="modal" id="modal-body"></div></div>
+<!-- 사진 크게 -->
+<div class="viewer" id="viewer" hidden><img id="viewer-img" alt=""></div>
+<div class="toast" id="toast"></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
