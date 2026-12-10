@@ -28,9 +28,26 @@
     };
     var REACTIONS = ['❤️', '👍', '😆', '😮', '😢', '✅'];   // 꾹 눌러 공감 (카톡처럼)
     var FONT_SIZES = [[13, '작게'], [15, '보통'], [17, '크게'], [19, '아주 크게']];
-    var EMOJIS = ('😀 😁 😂 🤣 😊 🥰 😍 😘 😉 😎 🤔 😳 🥺 😢 😭 😤 😡 😱 😴 🤗 🙄 😏 😅 😆 🙃 😇 🤭 🫠 🥲 😋 ' +
+    var EMOJI_FALLBACK = ('😀 😁 😂 🤣 😊 🥰 😍 😘 😉 😎 🤔 😳 🥺 😢 😭 😤 😡 😱 😴 🤗 🙄 😏 😅 😆 🙃 😇 🤭 🫠 🥲 😋 ' +
         '👍 👏 🙏 💪 👋 🤝 ✌️ 👌 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💕 💔 ✨ 🔥 🎉 🌸 ☀️ 🌙 ⭐ ☕ 🍰 🍜 🐶 🐱').split(' ');
-    var BIG_EMOJI_RE = /^(?:\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic})*️?\s*){1,3}$/u;
+    var EMOJI_GROUPS = window.EMOJI_GROUPS || [{ icon: '😀', name: '이모지', list: EMOJI_FALLBACK }];
+    function recentEmojis() { try { return JSON.parse(localStorage.getItem('emo_recent') || '[]'); } catch (e) { return []; } }
+    function addRecent(e) {
+        var r = recentEmojis().filter(function (x) { return x !== e; });
+        r.unshift(e);
+        try { localStorage.setItem('emo_recent', JSON.stringify(r.slice(0, 24))); } catch (er) {}
+    }
+    function emojiGroups() {   // 최근 쓴 것 + 갈래별
+        var r = recentEmojis();
+        return (r.length ? [{ icon: '🕘', name: '최근', list: r }] : []).concat(EMOJI_GROUPS);
+    }
+    function firstEmoji(text) {   // 키보드로 넣은 글에서 첫 이모지 하나 (국기 · 피부색 · 합친 이모지 포함)
+        var parts = typeof Intl !== 'undefined' && Intl.Segmenter
+            ? Array.from(new Intl.Segmenter('ko', { granularity: 'grapheme' }).segment(text), function (x) { return x.segment; })
+            : Array.from(text);
+        return parts.find(function (g) { return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g); }) || '';
+    }
+    var BIG_EMOJI_RE = /^(?:\p{Regional_Indicator}{2}\s*|\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic})*️?\s*){1,3}$/u;
 
     var $ = function (s, r) { return (r || document).querySelector(s); };
     var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -480,7 +497,7 @@
                 var x = document.createElement('button');
                 x.type = 'button'; x.textContent = e; x.className = react.now === e ? 'on' : '';
                 x.setAttribute('aria-label', '공감 ' + e);
-                x.onclick = function () { w.hidden = true; react.pick(e); };
+                x.onclick = function () { w.hidden = true; if (parent !== bar) addRecent(e); react.pick(e); };
                 parent.appendChild(x);
             };
             var quick = REACTIONS.slice();
@@ -490,9 +507,18 @@
             more.type = 'button'; more.className = 'more'; more.textContent = '＋'; more.setAttribute('aria-label', '다른 이모지');
             more.onclick = function () {
                 b.innerHTML = '<div class="preview">다른 이모지로 공감</div>';
+                var kb = document.createElement('input');   // 삼성 · 아이폰 키보드의 이모지도 그대로
+                kb.type = 'text'; kb.className = 'react-input'; kb.placeholder = '키보드로 이모지 입력'; kb.setAttribute('enterkeyhint', 'done');
+                kb.oninput = function () { var e = firstEmoji(kb.value); if (e) { w.hidden = true; addRecent(e); react.pick(e); } };
+                b.appendChild(kb);
                 var grid = document.createElement('div');
                 grid.className = 'react-grid';
-                EMOJIS.forEach(function (e) { btn(e, grid); });
+                emojiGroups().forEach(function (g) {
+                    var h = document.createElement('div');
+                    h.className = 'emo-sec'; h.textContent = g.name;
+                    grid.appendChild(h);
+                    g.list.forEach(function (e) { btn(e, grid); });
+                });
                 b.appendChild(grid);
             };
             bar.appendChild(more);
@@ -634,8 +660,14 @@
     });
     function renderEmo() {
         if (st.emoTab === 'emoji') {
+            var groups = emojiGroups();
             emoGrid.className = 'emo-grid emoji';
-            emoGrid.innerHTML = EMOJIS.map(function (e) { return '<button type="button" data-emoji="' + esc(e) + '">' + esc(e) + '</button>'; }).join('');
+            emoGrid.innerHTML = '<div class="emo-cats">' + groups.map(function (g, k) {
+                return '<button type="button" data-jump="' + k + '" aria-label="' + esc(g.name) + '">' + esc(g.icon) + '</button>';
+            }).join('') + '</div>' + groups.map(function (g, k) {
+                return '<div class="emo-sec" data-sec="' + k + '">' + esc(g.name) + '</div>' +
+                    g.list.map(function (e) { return '<button type="button" data-emoji="' + esc(e) + '">' + esc(e) + '</button>'; }).join('');
+            }).join('');
             return;
         }
         var list = cfg.stickers || [];
@@ -647,12 +679,19 @@
     }
     emoGrid.addEventListener('click', function (e) {
         if (holdFired) return;
+        var jump = e.target.closest('[data-jump]');
+        if (jump) {   // 갈래로 바로 가기
+            var sec = emoGrid.querySelector('[data-sec="' + jump.dataset.jump + '"]'), bar = emoGrid.querySelector('.emo-cats');
+            if (sec) emoGrid.scrollTop = sec.offsetTop - (bar ? bar.offsetHeight : 0) - 4;
+            return;
+        }
         var em = e.target.closest('[data-emoji]');
         if (em) {   // 커서 자리에 넣기
             var v = em.dataset.emoji, a = input.selectionStart == null ? input.value.length : input.selectionStart, b = input.selectionEnd == null ? a : input.selectionEnd;
             input.value = input.value.slice(0, a) + v + input.value.slice(b);
             input.selectionStart = input.selectionEnd = a + v.length;
             autosize(input);
+            addRecent(v);
             return;
         }
         if (e.target.closest('[data-sticker-add]')) { $('#file-sticker').click(); return; }

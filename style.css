@@ -422,3 +422,15 @@ html.has-bg .time, html.has-bg .more { text-shadow: 0 0 3px rgba(255, 255, 255, 
 .react-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 8px 4px; max-height: 50dvh; overflow-y: auto; }
 .sheet .react-grid button { width: auto; height: 44px; padding: 0; justify-content: center; font-size: 26px; border-radius: 10px; }
 .sheet .react-grid button.on { background: var(--panel2); box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* 이모지 갈래 (이모티콘 창 · 공감 ＋) */
+.emo-grid { position: relative; }
+.emo-cats {
+  grid-column: 1 / -1; position: sticky; top: -8px; z-index: 1; display: flex; gap: 2px; overflow-x: auto;
+  margin: -8px -8px 2px; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); scrollbar-width: none;
+}
+html[data-theme] .emo-cats { background: var(--bg); }
+.emo-cats::-webkit-scrollbar { display: none; }
+.emo-grid .emo-cats button { flex: none; width: 36px; height: 32px; font-size: 20px; border-radius: 8px; }
+.emo-sec { grid-column: 1 / -1; font-size: 12px; font-weight: 700; color: var(--muted); padding: 8px 4px 2px; }
+.react-input { margin: 8px 4px 0; width: calc(100% - 8px) !important; }
