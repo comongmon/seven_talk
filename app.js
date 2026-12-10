@@ -888,7 +888,7 @@
     }
     function toggleField(p, label, desc) {
         return '<div class="toggle-row"><label>' + esc(label) + (desc ? '<div class="desc">' + esc(desc) + '</div>' : '') + '</label>' +
-            '<span class="toggle"><input type="checkbox" data-path="' + p + '" data-kind="bool"' + (startVal(p) ? ' checked' : '') + '><span></span></span></div>';
+            '<label class="toggle"><input type="checkbox" data-path="' + p + '" data-kind="bool"' + (startVal(p) ? ' checked' : '') + '><span></span></label></div>';
     }
     function memLeft() {
         var upto = (store.memory && store.memory.upto) || '';
@@ -986,7 +986,7 @@
         var nOn = localStorage.getItem('notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
         h.push('<div class="card"><h2>이 기기</h2>' +
             '<div class="toggle-row"><label>알림<div class="desc">앱이 켜져 있거나 잠깐 내려가 있을 때 답장이 오면 알려 줘요. 앱을 완전히 닫으면 안 와요.</div></label>' +
-            '<span class="toggle"><input type="checkbox" id="chk-notify"' + (nOn ? ' checked' : '') + '><span></span></span></div>' +
+            '<label class="toggle"><input type="checkbox" id="chk-notify"' + (nOn ? ' checked' : '') + '><span></span></label></div>' +
             '<h3>저장소</h3><p class="hint">' + esc(Core.repo()) + ' · <a href="https://github.com/' + esc(Core.repo()) + '/actions" target="_blank" rel="noopener">Actions 기록 열기</a></p>' +
             '<h3>GitHub 토큰</h3><input type="password" id="dev-token" placeholder="새 토큰 붙여넣기" autocomplete="off">' +
             '<button class="btn" id="btn-dev-token">토큰 바꾸기</button><button class="btn danger" id="btn-dev-token-del">이 기기에서 지우기</button>' +
