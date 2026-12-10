@@ -26,6 +26,7 @@
         on: false, gap_hours: 1, per_day: 3, quiet_from: 1, quiet_to: 8,
         burst: false, burst_chance: 30, burst_min: 3, burst_max: 7, wait_min: 3, wait_max: 10
     };
+    var REACTIONS = ['❤️', '👍', '😆', '😮', '😢', '✅'];   // 꾹 눌러 공감 (카톡처럼)
     var FONT_SIZES = [[13, '작게'], [15, '보통'], [17, '크게'], [19, '아주 크게']];
     var EMOJIS = ('😀 😁 😂 🤣 😊 🥰 😍 😘 😉 😎 🤔 😳 🥺 😢 😭 😤 😡 😱 😴 🤗 🙄 😏 😅 😆 🙃 😇 🤭 🫠 🥲 😋 ' +
         '👍 👏 🙏 💪 👋 🤝 ✌️ 👌 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💕 💔 ✨ 🔥 🎉 🌸 ☀️ 🌙 ⭐ ☕ 🍰 🍜 🐶 🐱').split(' ');
@@ -398,7 +399,8 @@
         var meta = (unread ? '<span class="unread">1</span>' : '') + (showTime && r.at ? '<span class="time">' + timeLabel(r.at) + '</span>' : '');
         var tail = (r.fav ? '<span class="fav-mark">♥</span>' : '') + (meta ? '<span class="meta">' + meta + '</span>' : '') +
             (retry ? '<button class="retry" data-retry aria-label="다시 요청"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>' : '');
-        var line = '<div class="line">' + body + tail + '</div>';
+        var line = '<div class="line">' + body + tail + '</div>' +
+            (r.react ? '<div class="react" data-react-id="' + esc(r.id) + '">' + esc(r.react) + '</div>' : '');
         if (me) return '<div class="' + cls + '" data-id="' + esc(r.id) + '"><div class="col">' + line + '</div></div>';
         return '<div class="' + cls + '" data-id="' + esc(r.id) + '">' + (first ? '<div class="avatar" data-avatar></div>' : '') +
             '<div class="col">' + (first ? '<div class="name">' + esc(aiName()) + '</div>' : '') + line + '</div></div>';
@@ -422,6 +424,8 @@
     }
 
     msgs.addEventListener('click', function (e) {
+        var rc = e.target.closest('[data-react-id]');
+        if (rc) { msgMenu(find(rc.dataset.reactId)); return; }
         if (e.target.closest('[data-retry]')) { st.failed = false; st.typingFrom = Date.now() + replyWaitMs(); requestAI(); return; }
         var v = e.target.closest('[data-view]');
         if (v && !holdFired) openViewer(v.dataset.view);
@@ -466,9 +470,21 @@
     bindHold(msgs, function (t) { var row = t.closest('.row'); if (row) msgMenu(find(row.dataset.id)); });
 
     function find(id) { return store.chat.find(function (x) { return x.id === id; }); }
-    function sheet(preview, items) {
+    function sheet(preview, items, react) {   // react: { now: 지금 공감, pick: function(이모지) }
         var w = $('#sheet'), b = $('#sheet-body');
         b.innerHTML = preview ? '<div class="preview">' + esc(preview) + '</div>' : '';
+        if (react) {
+            var bar = document.createElement('div');
+            bar.className = 'react-bar';
+            REACTIONS.forEach(function (e) {
+                var x = document.createElement('button');
+                x.type = 'button'; x.textContent = e; x.className = react.now === e ? 'on' : '';
+                x.setAttribute('aria-label', '공감 ' + e);
+                x.onclick = function () { w.hidden = true; react.pick(e); };
+                bar.appendChild(x);
+            });
+            b.appendChild(bar);
+        }
         items.forEach(function (it) {
             var x = document.createElement('button');
             x.className = it.cls || ''; x.textContent = it.label;
@@ -494,7 +510,7 @@
                     setStore(d); renderChat(false);
                 } catch (e) { toast(errMsg(e)); loadAll(); }
             } }
-        ]);
+        ], { now: r.react, pick: function (e) { patchMsg(r.id, function (x) { if (x.react === e) delete x.react; else x.react = e; }); } });
     }
     async function patchMsg(id, fn) {
         var local = find(id);

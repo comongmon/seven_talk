@@ -331,6 +331,11 @@ def history(store, cfg, n=None, days=None):
 
     def line(r):
         t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
+        if r.get('react') and r['from'] == 'ai':     # 내가 이 말풍선에 단 공감 → 말 끝에 붙여서 보여 줌
+            return _line(r, t) + fix_josa(f" ({C(cfg, 'user_name')}이(가) {r['react']} 공감)")
+        return _line(r, t)
+
+    def _line(r, t):
         if r.get('sticker'):
             return t + f"(이모티콘을 보냄{' — 아래 첨부' if r.get('_new') else ''})"
         if r.get('img'):
