@@ -12,7 +12,7 @@
     var EMPTY = function () { return { chat: [], letters: {}, memory: { summary: '', upto: '' } }; };
     var DEF = {
         ai_name: 'AI', user_name: '나', timezone: 'Asia/Seoul', temperature: 0.95, max_bubbles: 4, one_sentence: false,
-        max_chat_replies_per_day: 60, max_letter_replies: 5, memory_every: 40, memory_chars: 600, history: 30, history_days: 3
+        max_chat_replies_per_day: 60, max_letter_replies: 5, memory_every: 40, memory_chars: 600, history: 30, history_days: 3, reply_wait: 3
     };
     var PROMPT_DEF = {
         chat: '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.',
@@ -347,9 +347,10 @@
         if (st.tab !== 'chat') return;
         var keep = !toBottom && !atBottom(), prevTop = msgs.scrollTop;
         var rows = store.chat, start = Math.max(0, rows.length - st.shown), html = [];
-        st.readUpto = st.running ? st.runAt : (store.answered_upto || '');   // 답장 만드는 중이면 "읽음"
+        var typing = isTyping();   // 기다리는 시간이 지나 답장을 쓰기 시작한 때부터 "읽음" · "입력 중…"
+        st.readUpto = typing ? stamp(new Date(st.typingFrom)) : (store.answered_upto || '');
         var status = $('#top-status');
-        if (status) status.hidden = !st.running;
+        if (status) status.hidden = !typing;
         if (start > 0) html.push('<div class="more">위로 올리면 더 보여요</div>');
         if (!rows.length && st.loaded) html.push('<div class="empty">' + esc(aiName()) + '에게 첫 메시지를 보내 보세요.</div>');
         var lastMine = null;
@@ -363,7 +364,7 @@
             var showTime = !next || next.from !== r.from || (next.at || '').slice(0, 16) !== (r.at || '').slice(0, 16) || (next.at || '').slice(0, 10) !== day;
             html.push(rowHTML(r, first, showTime, st.failed && r.id === lastMine && !st.running));
         }
-        if (st.running) {
+        if (typing) {
             var lastAi = rows.length && rows[rows.length - 1].from === 'ai';
             html.push('<div class="row ai' + (lastAi ? '' : ' first') + '">' + (lastAi ? '' : '<div class="avatar" data-avatar></div>') +
                 '<div class="col">' + (lastAi ? '' : '<div class="name">' + esc(aiName()) + '</div>') +
@@ -421,7 +422,7 @@
     }
 
     msgs.addEventListener('click', function (e) {
-        if (e.target.closest('[data-retry]')) { st.failed = false; requestAI(); return; }
+        if (e.target.closest('[data-retry]')) { st.failed = false; st.typingFrom = Date.now() + replyWaitMs(); requestAI(); return; }
         var v = e.target.closest('[data-view]');
         if (v && !holdFired) openViewer(v.dataset.view);
         var chip = e.target.closest('[data-ooc]');
@@ -554,8 +555,17 @@
         if (!noOOC(text)) { toast('다음 답부터 반영돼요'); return; }
         schedule();
     }
-    function schedule() {   // 마지막으로 보낸 뒤 4초 동안 더 안 보내면 한 번
-        clearTimeout(st.timer);
+    // 답장 기다리는 시간 (설정 → AI). 실제로 기다리는 건 GitHub 쪽 (ai.yml '기다리기') — 앱을 닫아도 답장이 오게
+    function replyWaitMs() { var m = cfg.reply_wait; if (m == null || m === '') m = DEF.reply_wait; return Math.max(0, +m || 0) * 60000; }
+    function isTyping() { return st.running && Date.now() >= (st.typingFrom || 0); }
+    function hasPending() {
+        var up = store.answered_upto || '';
+        return store.chat.some(function (r) { return r.from === 'me' && (noOOC(r.text) || r.img) && (r.at || '') > up; });
+    }
+    function schedule() {   // 마지막으로 보낸 뒤 4초 동안 더 안 보내면 한 번 요청 (답장은 그 뒤 '기다리는 시간'이 지나야 씀)
+        clearTimeout(st.timer); clearTimeout(st.typingT);
+        st.typingFrom = Date.now() + 4000 + replyWaitMs();
+        st.typingT = setTimeout(function () { renderChat(false); }, 4000 + replyWaitMs() + 100);
         st.timer = setTimeout(async function () { await st.lastSave; requestAI(); }, 4000);
     }
 
@@ -670,7 +680,7 @@
             notify(aiName(), PHOTO_RE.test(last.text) ? '사진을 보냈어요' : last.text, 'chat');
         }
         renderChat(true);
-        if (st.again) { st.again = false; requestAI(); }
+        if (st.again) { st.again = false; if (hasPending()) requestAI(); }   // 그사이 보낸 메시지가 아직 답을 못 받았을 때만
     }
 
     // ------------------------------------------------------------ 위 막대 버튼 · 검색 · 하트
@@ -939,6 +949,7 @@
             '<div class="two">' + field('temperature', '창의성', '0~2 (기본 0.95)', 'num', { min: 0, max: 2, step: 0.05 }) +
             field('max_bubbles', '말풍선 최대', '1~8개', 'num', { min: 1, max: 8, step: 1 }) + '</div>' +
             toggleField('one_sentence', '말풍선 하나에 한 문장씩', '') +
+            field('reply_wait', '답장 기다리는 시간', '마지막 메시지 뒤 N분 동안 더 안 보내면 답장해요. 여러 개 이어서 보낼 때 다 보고 답해요. 0이면 바로 (10분까지)', 'num', { min: 0, max: 10, step: 0.5 }) +
             '<div class="two">' + field('max_chat_replies_per_day', '하루 답장 한도', '', 'num', { min: 1, step: 1 }) +
             field('max_letter_replies', '편지 답글 한도', '', 'num', { min: 0, step: 1 }) +
             field('memory_every', '기억 정리 주기', '메시지 N개마다', 'num', { min: 5, step: 1 }) +

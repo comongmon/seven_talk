@@ -61,6 +61,23 @@ jobs:
           python-version: '3.12'
       - run: pip install -q cryptography
 
+      # 메시지를 여러 개 이어서 보낼 수 있게: 내 새 메시지가 '설정한 시간' 동안 안 오면 그때 답장 (최대 10분)
+      #   사이트가 아니라 여기서 기다려서, 보내고 바로 앱을 닫아도 답장이 옴
+      - name: 기다리기
+        if: env.MODE == 'chat'
+        run: |
+          read -r delay last < <(python .github/scripts/ai.py peek)
+          [ "$last" = "-" ] && { echo '답할 메시지 없음'; exit 0; }
+          echo "새 메시지가 ${delay}초 동안 안 오면 답장해요"
+          quiet=$SECONDS; limit=$((SECONDS + 600))
+          while [ $((SECONDS - quiet)) -lt "$delay" ] && [ $SECONDS -lt $limit ]; do
+            sleep 15
+            git fetch -q origin "$GITHUB_REF_NAME"
+            git reset -q --hard FETCH_HEAD
+            read -r delay now < <(python .github/scripts/ai.py peek)
+            if [ "$now" != "$last" ]; then echo '새 메시지가 와서 다시 기다려요'; last=$now; quiet=$SECONDS; fi
+          done
+
       - name: 만들기
         run: |
           args=("$MODE" --out "$RUNNER_TEMP/patch.json" --state "$RUNNER_TEMP/burst.json")

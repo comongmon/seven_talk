@@ -6,6 +6,7 @@
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
   python ai.py nudge  [--force] --state s.json --out p.json   # 캐릭터가 먼저 말 걸기 (예약 실행. --force 면 조건·확률 무시)
   python ai.py followup --state s.json --out p.json            # 연달아 보내기 다음 메시지 (s.json 은 nudge 가 만듦)
+  python ai.py peek                                # "기다릴 초 · 답 안 한 내 마지막 메시지 id" (답장 전에 기다리기용)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -130,6 +131,7 @@ DEFAULTS = {
     'memory_chars': 600,
     'history': 30,
     'history_days': 3,
+    'reply_wait': 3,        # 마지막 메시지 뒤 N분 동안 더 안 보내면 답장 (0 이면 바로)
 }
 
 
@@ -705,7 +707,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'followup', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'followup', 'peek', 'apply'])
     ap.add_argument('--state')
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
@@ -726,6 +728,12 @@ def main():
             return
         write(STORE, apply(load_store(), patch))
         print('저장했어요.')
+        return
+    if a.mode == 'peek':            # 워크플로 '기다리기' 단계용: "기다릴 초 · 답 안 한 내 마지막 메시지 id(없으면 -)" 한 줄만
+        store = load_store()
+        up = store.get('answered_upto') or ''
+        pend = [r for r in store['view'] if r['from'] == 'me' and r['at'] > up]
+        print(max(0, int(float(C(cfg, 'reply_wait')) * 60)), pend[-1]['id'] if pend else '-')
         return
     if not cfg:
         sys.exit(f'{CONFIG} 를 읽지 못했어요. 사이트 설정에서 먼저 저장해 주세요.')
