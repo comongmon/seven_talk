@@ -4,7 +4,8 @@
   python ai.py letter [--date D] [--force] --out p.json   # 오늘의 편지 (하루 한 통)
   python ai.py reply  --date D --out p.json        # 편지에 단 내 답장에 답글
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
-  python ai.py nudge  [--force] --out p.json       # 캐릭터가 먼저 말 걸기 (예약 실행. --force 면 조건·확률 무시)
+  python ai.py nudge  [--force] --state s.json --out p.json   # 캐릭터가 먼저 말 걸기 (예약 실행. --force 면 조건·확률 무시)
+  python ai.py followup --state s.json --out p.json            # 연달아 보내기 다음 메시지 (s.json 은 nudge 가 만듦)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -438,9 +439,25 @@ def make_chat(store, cfg):
 
 
 # ---------------------------------------------------------------- 먼저 말 걸기 (예약 실행 · 30분마다)
-NUDGE_DEF = {'on': False, 'gap_hours': 1, 'per_day': 3, 'quiet_from': 1, 'quiet_to': 8}   # app.js PDEF 와 같게
+NUDGE_DEF = {'on': False, 'gap_hours': 1, 'per_day': 3, 'quiet_from': 1, 'quiet_to': 8,     # app.js PDEF 와 같게
+             'burst': False, 'burst_chance': 30, 'burst_min': 3, 'burst_max': 7, 'wait_min': 3, 'wait_max': 10}
 NUDGE_CHANCE = 0.35        # 조건이 맞을 때 이번 확인에서 보낼 확률 → 보내는 때가 랜덤해짐
-NUDGE_UNANSWERED = 2       # 답장 없이 연달아 먼저 보내는 최대 횟수
+NUDGE_UNANSWERED = 2       # 답장 없이 연달아 먼저 보내는 최대 횟수 (연달아 보내기 묶음은 따로)
+BURST_LIMIT_MIN = 75       # 연달아 보내기는 시작하고 이 시간(분)이 지나면 멈춤 (실행 시간 한도 90분)
+BURST_DEF = '앞에서 먼저 보낸 메시지에 아직 답이 없어. 보고 싶은 마음, 서운함, 궁금함이 조금씩 드러나게, 짧은 말풍선 1~2개로.'
+
+
+def nudge_cfg(cfg):
+    return dict(NUDGE_DEF, **{k: v for k, v in (cfg.get('proactive') or {}).items() if v not in (None, '')})
+
+
+def last_me(view):
+    return next((r['id'] for r in reversed(view) if r['from'] == 'me'), '')
+
+
+def burst_wait(pc):
+    lo, hi = sorted((max(1.0, float(pc['wait_min'])), max(1.0, min(20.0, float(pc['wait_max'])))))
+    return int(random.uniform(lo, hi) * 60)
 
 
 def quiet(hour, start, end):
@@ -449,8 +466,8 @@ def quiet(hour, start, end):
     return start <= hour < end if start < end else hour >= start or hour < end
 
 
-def make_nudge(store, cfg, force):
-    pc = dict(NUDGE_DEF, **{k: v for k, v in (cfg.get('proactive') or {}).items() if v not in (None, '')})
+def make_nudge(store, cfg, force, state_path=None):
+    pc = nudge_cfg(cfg)
     if not pc['on']:
         print('먼저 말 걸기가 꺼져 있어요.')
         return None
@@ -471,7 +488,7 @@ def make_nudge(store, cfg, force):
         print('아직 최소 간격이 안 지났어요.')
         return None
     day = t.strftime('%Y-%m-%d')
-    if len({r['at'] for r in store['chat'] if r.get('nudge') and r['at'][:10] == day}) >= int(pc['per_day']):
+    if len({r['at'] for r in store['chat'] if r.get('nudge') and not r.get('followup') and r['at'][:10] == day}) >= int(pc['per_day']):
         print('오늘 먼저 보낼 수 있는 횟수를 다 썼어요.')
         return None
     if len({r['at'] for r in store['chat'] if r['from'] == 'ai' and r['at'][:10] == day}) >= int(C(cfg, 'max_chat_replies_per_day')):
@@ -503,7 +520,63 @@ def make_nudge(store, cfg, force):
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'))
     at = stamp()
+    # 보고싶을 때 연달아 보내기: 이번 선톡을 첫 번째로, 워크플로 '이어 보내기' 단계가 state 파일을 보고 이어서 보냄
+    if pc['burst'] and state_path and (force or random.random() * 100 < float(pc['burst_chance'])):
+        lo, hi = sorted(max(2, min(10, int(pc[k]))) for k in ('burst_min', 'burst_max'))
+        total = random.randint(lo, hi)
+        write_plain(state_path, {'start': at, 'n': 1, 'total': total, 'wait': burst_wait(pc), 'last_me': last_me(view)})
+        print(f'[연달아 보내기] 이번엔 최대 {total}번')
     return {'chat': [{'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model, 'nudge': True}
+                     for b in bubbles(cfg, text)]}
+
+
+def make_followup(store, cfg, state_path):
+    """연달아 보내기의 두 번째부터. 답장이 왔거나 · 꺼졌거나 · 조용한 시간이거나 · 너무 오래됐으면 멈춤"""
+    try:
+        with open(state_path, encoding='utf-8') as f:
+            s = json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
+
+    def stop(msg):
+        print(msg)
+        try:
+            os.remove(state_path)
+        except OSError:
+            pass
+        return None
+
+    pc = nudge_cfg(cfg)
+    if not pc['on'] or not pc['burst']:
+        return stop('연달아 보내기가 꺼져 있어요.')
+    # 시각 대신 '내 마지막 메시지가 바뀌었는지'로 봄 (폰 시계가 조금 틀려도 답장을 놓치지 않게)
+    if last_me(store['view']) != s.get('last_me') or any(r['from'] == 'me' and r['at'] >= s['start'] for r in store['view']):
+        return stop('답장이 와서 멈춰요.')
+    t = now()
+    if quiet(t.hour, int(pc['quiet_from']), int(pc['quiet_to'])):
+        return stop('조용한 시간이라 멈춰요.')
+    mins = (t - datetime.fromisoformat(s['start'])).total_seconds() / 60
+    if mins > BURST_LIMIT_MIN:
+        return stop('너무 오래돼서 멈춰요.')
+    n, total = int(s['n']) + 1, int(s['total'])
+    u, a = C(cfg, 'user_name'), C(cfg, 'ai_name')
+    day = t.strftime('%Y-%m-%d')
+    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. {a}이(가) {int(mins)}분 전에 {u}에게 먼저 메시지를 보냈는데 "
+                       f"아직 답이 없어. 이번이 {n}번째로 보내는 메시지야.\n\n") +
+              f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
+              f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'burst', BURST_DEF))}\n"
+              "- 앞에서 보낸 말을 되풀이하지 말고, 뒤로 갈수록 감정이 조금씩 더 드러나게.\n"
+              + ("- 이번이 마지막 메시지야. 더는 보내지 않을 거라는 느낌으로.\n" if n >= total else '') +
+              f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.")
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
+                         think_level=think(cfg, 'chat'))
+    if n >= total:
+        stop(f'{total}번 다 보냈어요.')
+    else:
+        write_plain(state_path, dict(s, n=n, wait=burst_wait(pc)))
+    at = stamp()
+    return {'chat': [{'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model, 'nudge': True, 'followup': True}
                      for b in bubbles(cfg, text)]}
 
 
@@ -632,7 +705,8 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'followup', 'apply'])
+    ap.add_argument('--state')
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -663,7 +737,9 @@ def main():
     elif a.mode == 'reply':
         patch = make_reply(store, cfg, a.date or letter_day())
     elif a.mode == 'nudge':
-        patch = make_nudge(store, cfg, a.force)
+        patch = make_nudge(store, cfg, a.force, a.state)
+    elif a.mode == 'followup':
+        patch = make_followup(store, cfg, a.state)
     else:
         mem = make_memory(store, cfg, force=True)
         patch = {'memory': mem} if mem else None

@@ -41,7 +41,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 90        # 연달아 보내기는 사이사이 몇 분씩 기다려서 오래 걸림 (보통 실행은 1분 안쪽)
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
@@ -63,25 +63,26 @@ jobs:
 
       - name: 만들기
         run: |
-          args=("$MODE" --out "$RUNNER_TEMP/patch.json")
+          args=("$MODE" --out "$RUNNER_TEMP/patch.json" --state "$RUNNER_TEMP/burst.json")
           [ -n "$DAY" ] && args+=(--date "$DAY")
           [ "$FORCE" = "true" ] && args+=(--force)
           python .github/scripts/ai.py "${args[@]}"
 
       - name: 저장
+        run: bash .github/scripts/save.sh "$RUNNER_TEMP/patch.json"
+
+      # 보고싶을 때 연달아 보내기: 먼저 말 건 뒤 몇 분씩 기다렸다가, 답이 없으면 또 보냄 (답장 오면 멈춤)
+      - name: 이어 보내기
+        if: env.MODE == 'nudge'
         run: |
-          [ -f "$RUNNER_TEMP/patch.json" ] || { echo '저장할 것 없음'; exit 0; }
-          git config user.name 'ai-bot'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # 그 사이 사이트에서 메시지를 또 보냈어도 겹치지 않게: 최신본을 받고 결과만 덧붙여서 올림
-          for i in 1 2 3 4 5; do
+          s="$RUNNER_TEMP/burst.json"
+          while [ -f "$s" ]; do
+            wait=$(python -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["wait"]))' "$s")
+            echo "${wait}초 기다려요"
+            sleep "$wait"
             git fetch -q origin "$GITHUB_REF_NAME"
             git reset -q --hard FETCH_HEAD
-            python .github/scripts/ai.py apply "$RUNNER_TEMP/patch.json"
-            git add data
-            git diff --cached --quiet && { echo '바뀐 것 없음'; exit 0; }
-            git commit -q -m "AI: $MODE"
-            git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
-            sleep $((i * 3))
+            rm -f "$RUNNER_TEMP/patch.json"
+            python .github/scripts/ai.py followup --state "$s" --out "$RUNNER_TEMP/patch.json" || break
+            MODE=followup bash .github/scripts/save.sh "$RUNNER_TEMP/patch.json"
           done
-          exit 1

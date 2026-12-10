@@ -19,9 +19,13 @@
         letter: '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.',
         reply: '짧은 추신. 2~5문장.',
         photo: '아주 가끔(대화 여러 번에 한 번 정도), 상황에 어울릴 때만 사진을 보낼 수 있어. 그때는 말풍선 하나를 통째로 (사진: 무엇을 찍은 사진인지 짧은 설명) 형식으로 써. 괄호는 사진에만 써.',
-        nudge: '한동안 대화가 없었어. 지금 시간과 최근 대화에 어울리게, 짧은 말풍선 1~2개로 먼저 말을 걸어.'
+        nudge: '한동안 대화가 없었어. 지금 시간과 최근 대화에 어울리게, 짧은 말풍선 1~2개로 먼저 말을 걸어.',
+        burst: '앞에서 먼저 보낸 메시지에 아직 답이 없어. 보고 싶은 마음, 서운함, 궁금함이 조금씩 드러나게, 짧은 말풍선 1~2개로.'
     };
-    var PDEF = { on: false, gap_hours: 1, per_day: 3, quiet_from: 1, quiet_to: 8 };   // 먼저 말 걸기 기본값 (ai.py 와 같게)
+    var PDEF = {   // 먼저 말 걸기 기본값 (ai.py NUDGE_DEF 와 같게)
+        on: false, gap_hours: 1, per_day: 3, quiet_from: 1, quiet_to: 8,
+        burst: false, burst_chance: 30, burst_min: 3, burst_max: 7, wait_min: 3, wait_max: 10
+    };
     var FONT_SIZES = [[13, '작게'], [15, '보통'], [17, '크게'], [19, '아주 크게']];
     var EMOJIS = ('😀 😁 😂 🤣 😊 🥰 😍 😘 😉 😎 🤔 😳 🥺 😢 😭 😤 😡 😱 😴 🤗 🙄 😏 😅 😆 🙃 😇 🤭 🫠 🥲 😋 ' +
         '👍 👏 🙏 💪 👋 🤝 ✌️ 👌 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💕 💔 ✨ 🔥 🎉 🌸 ☀️ 🌙 ⭐ ☕ 🍰 🍜 🐶 🐱').split(' ');
@@ -860,7 +864,8 @@
         ['letter', '편지 쓰는 법', '편지 쓰는 방식', false, PROMPT_DEF.letter],
         ['reply', '답글 쓰는 법', '편지 답글 쓰는 방식', false, PROMPT_DEF.reply],
         ['photo', '사진 규칙', "{ai}이(가) 사진 보내는 척하는 규칙. 사진을 아예 안 보내게 하려면 '사진은 보내지 마.'", false, PROMPT_DEF.photo],
-        ['nudge', '먼저 말 거는 법', '{ai}이(가) 먼저 메시지를 보낼 때 쓰는 방식 (설정 → 먼저 말 걸기를 켜야 써요)', false, PROMPT_DEF.nudge]
+        ['nudge', '먼저 말 거는 법', '{ai}이(가) 먼저 메시지를 보낼 때 쓰는 방식 (설정 → 먼저 말 걸기를 켜야 써요)', false, PROMPT_DEF.nudge],
+        ['burst', '연달아 보내는 법', '답이 없을 때 이어서 보내는 메시지 방식 (설정 → 보고싶을 때 연달아 보내기를 켜야 써요)', false, PROMPT_DEF.burst]
     ];
     function field(p, label, desc, kind, extra) {
         extra = extra || {};
@@ -947,6 +952,15 @@
             field('proactive.per_day', '하루 최대', 'N번', 'num', { min: 1, step: 1 }) +
             field('proactive.quiet_from', '조용한 시간 · 시작', 'N시부터 (0~23)', 'num', { min: 0, max: 23, step: 1 }) +
             field('proactive.quiet_to', '조용한 시간 · 끝', 'N시까지 (같으면 없음)', 'num', { min: 0, max: 23, step: 1 }) + '</div>' +
+            '<h3>보고싶을 때 연달아 보내기</h3>' +
+            toggleField('proactive.burst', '연달아 보내기', '먼저 말 걸 때 가끔, 답이 올 때까지 몇 분씩 간격을 두고 여러 번 보내요. 답장하면 바로 멈춰요.') +
+            '<div class="two">' + field('proactive.burst_chance', '연달아 보낼 확률', '먼저 말 걸 때 N%', 'num', { min: 0, max: 100, step: 5 }) +
+            '<div></div>' +
+            field('proactive.burst_min', '횟수 · 최소', '첫 메시지 포함 N번', 'num', { min: 2, max: 10, step: 1 }) +
+            field('proactive.burst_max', '횟수 · 최대', 'N번 (10번까지)', 'num', { min: 2, max: 10, step: 1 }) +
+            field('proactive.wait_min', '간격 · 최소', 'N분', 'num', { min: 1, max: 20, step: 1 }) +
+            field('proactive.wait_max', '간격 · 최대', 'N분 (20분까지)', 'num', { min: 1, max: 20, step: 1 }) + '</div>' +
+            '<p class="hint">시작하고 75분이 지나거나 조용한 시간이 되면 남은 횟수가 있어도 멈춰요.</p>' +
             '<p class="hint">GitHub 예약 실행이라 몇 분~몇십 분 늦게 올 수 있어요. 앱이 켜져 있으면 1분 안에 화면에 나타나요.</p></div>');
         // 4. 기억
         var mem = store.memory || {}, log = (store.memory_log || []).slice().reverse();
