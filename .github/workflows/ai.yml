@@ -45,6 +45,8 @@ jobs:
       GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
       VAULT_KEY: ${{ secrets.VAULT_KEY }}
       AI_BACKEND: ${{ vars.AI_BACKEND }}
+      GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+      GCP_LOCATION: ${{ vars.GCP_LOCATION }}
       MODE: ${{ inputs.mode }}
       DAY: ${{ inputs.date }}
       FORCE: ${{ inputs.force }}

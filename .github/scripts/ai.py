@@ -141,7 +141,8 @@ def P(cfg, k, d=''):
 
 def models(cfg, kind):
     m = (cfg.get('models') or {})
-    out = [x.strip() for x in (m.get(kind) or []) + (m.get('light') if kind == 'main' else m.get('main') or []) if x and x.strip()]
+    # 'publishers/google/models/…' · 'google/…' · 'models/…' 처럼 앞에 경로를 붙여 넣어도 이름만 씀
+    out = [x.strip().split('/')[-1] for x in (m.get(kind) or []) + (m.get('light') if kind == 'main' else m.get('main') or []) if x and x.strip()]
     out = list(dict.fromkeys(out))
     if not out:
         sys.exit('설정 → AI 에 모델 이름을 한 줄 이상 넣어 주세요.')
@@ -191,9 +192,17 @@ def system_prompt(cfg):
 
 # ---------------------------------------------------------------- Gemini 호출 (모델 차례로 · 키 차례로)
 # Vertex AI (구글 클라우드 크레딧) 가 기본. 저장소 Variables 에 AI_BACKEND=studio 면 Google AI Studio
-API_URL = ('https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent'
-           if os.environ.get('AI_BACKEND', '').strip().lower() == 'studio'
-           else 'https://aiplatform.googleapis.com/v1/publishers/google/models/{}:generateContent')
+#   GCP_PROJECT (저장소 Variables) 가 있으면 프로젝트 주소로 부름 — 서비스 계정에 묶인 키는 이 주소가 필요
+#   GCP_LOCATION 은 비우면 global
+_PROJECT = os.environ.get('GCP_PROJECT', '').strip()
+_LOCATION = os.environ.get('GCP_LOCATION', '').strip() or 'global'
+if os.environ.get('AI_BACKEND', '').strip().lower() == 'studio':
+    API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent'
+elif _PROJECT:
+    API_URL = ('https://' + ('' if _LOCATION == 'global' else _LOCATION + '-') + 'aiplatform.googleapis.com/v1/projects/'
+               + _PROJECT + '/locations/' + _LOCATION + '/publishers/google/models/{}:generateContent')
+else:
+    API_URL = 'https://aiplatform.googleapis.com/v1/publishers/google/models/{}:generateContent'
 KEY_NAMES = ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4']
 SAFETY = [{'category': c, 'threshold': 'BLOCK_ONLY_HIGH'} for c in (
     'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_DANGEROUS_CONTENT', 'HARM_CATEGORY_SEXUALLY_EXPLICIT')]
