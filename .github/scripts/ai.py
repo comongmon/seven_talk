@@ -4,6 +4,7 @@
   python ai.py letter [--date D] [--force] --out p.json   # 오늘의 편지 (하루 한 통)
   python ai.py reply  --date D --out p.json        # 편지에 단 내 답장에 답글
   python ai.py memory --out p.json                 # 기억 지금 바로 다시 정리
+  python ai.py nudge  [--force] --out p.json       # 캐릭터가 먼저 말 걸기 (예약 실행. --force 면 조건·확률 무시)
   python ai.py apply  p.json                       # 만든 결과를 최신 data/chat.json 에 덧붙임 (두 번 해도 같음)
 
 필요한 Secret: GEMINI_API_KEY (서브 키 GEMINI_API_KEY_2 ~ _4 는 있으면 한도 찰 때 차례로), VAULT_KEY
@@ -13,6 +14,7 @@ import argparse
 import base64
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -326,6 +328,8 @@ def history(store, cfg, n=None, days=None):
 
     def line(r):
         t = f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
+        if r.get('sticker'):
+            return t + f"(이모티콘을 보냄{' — 아래 첨부' if r.get('_new') else ''})"
         if r.get('img'):
             return t + f"(사진을 보냄{' — 아래 첨부' if r.get('_new') else ''}) {r.get('text') or ''}".rstrip()
         return t + r['text']
@@ -387,9 +391,15 @@ def new_photos(store, pending):
             r['_new'] = True
             try:
                 with open(path(r['img']), encoding='utf-8') as f:
-                    out.append(('image/jpeg', base64.b64encode(unseal(f.read())).decode()))
+                    raw = unseal(f.read())
             except OSError:
                 print('[사진 못 읽음]')
+                continue
+            if raw[:6] in (b'GIF87a', b'GIF89a'):       # 움직이는 이모티콘은 AI 가 못 읽음 → 글로만 알림
+                r['_new'] = False
+                continue
+            mime = 'image/png' if raw[:8] == b'\x89PNG\r\n\x1a\n' else 'image/webp' if raw[8:12] == b'WEBP' else 'image/jpeg'
+            out.append((mime, base64.b64encode(raw).decode()))
     return out[-3:]
 
 
@@ -415,7 +425,7 @@ def make_chat(store, cfg):
               f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
               f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
     if imgs:
-        prompt += fix_josa(f'\n- {u}이(가) 사진을 보냈어 (첨부). 사진을 직접 보고 그 내용에 맞게 반응해.')
+        prompt += fix_josa(f'\n- {u}이(가) 사진이나 이모티콘을 보냈어 (첨부). 직접 보고 그 내용과 표정에 맞게 반응해.')
     text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
                          think_level=think(cfg, 'chat'), images=imgs)
     at = stamp()
@@ -425,6 +435,76 @@ def make_chat(store, cfg):
     if mem:
         patch['memory'] = mem
     return patch
+
+
+# ---------------------------------------------------------------- 먼저 말 걸기 (예약 실행 · 30분마다)
+NUDGE_DEF = {'on': False, 'gap_hours': 1, 'per_day': 3, 'quiet_from': 1, 'quiet_to': 8}   # app.js PDEF 와 같게
+NUDGE_CHANCE = 0.35        # 조건이 맞을 때 이번 확인에서 보낼 확률 → 보내는 때가 랜덤해짐
+NUDGE_UNANSWERED = 2       # 답장 없이 연달아 먼저 보내는 최대 횟수
+
+
+def quiet(hour, start, end):
+    if start == end:
+        return False
+    return start <= hour < end if start < end else hour >= start or hour < end
+
+
+def make_nudge(store, cfg, force):
+    pc = dict(NUDGE_DEF, **{k: v for k, v in (cfg.get('proactive') or {}).items() if v not in (None, '')})
+    if not pc['on']:
+        print('먼저 말 걸기가 꺼져 있어요.')
+        return None
+    t = now()
+    if not force and quiet(t.hour, int(pc['quiet_from']), int(pc['quiet_to'])):
+        print('조용한 시간이에요.')
+        return None
+    view = store['view']
+    if not view:
+        print('아직 대화가 없어요.')
+        return None
+    if view[-1]['from'] == 'me':
+        print('답 안 한 메시지가 있어요 (답장 쪽에서 처리).')
+        return None
+    last = max(r['at'] for r in store['chat'])
+    gap = (t - datetime.fromisoformat(last)).total_seconds() / 3600
+    if not force and gap < float(pc['gap_hours']):
+        print('아직 최소 간격이 안 지났어요.')
+        return None
+    day = t.strftime('%Y-%m-%d')
+    if len({r['at'] for r in store['chat'] if r.get('nudge') and r['at'][:10] == day}) >= int(pc['per_day']):
+        print('오늘 먼저 보낼 수 있는 횟수를 다 썼어요.')
+        return None
+    if len({r['at'] for r in store['chat'] if r['from'] == 'ai' and r['at'][:10] == day}) >= int(C(cfg, 'max_chat_replies_per_day')):
+        print('오늘 답장 한도를 넘었어요.')
+        return None
+    streak = set()                  # 내 마지막 메시지 뒤로 먼저 보낸 횟수
+    for r in reversed(view):
+        if r['from'] == 'me':
+            break
+        if r.get('nudge'):
+            streak.add(r['at'])
+    if len(streak) >= NUDGE_UNANSWERED:
+        print('답장 없이 이미 여러 번 보냈어요.')
+        return None
+    if not force and random.random() > NUDGE_CHANCE:
+        print('이번에는 건너뛰어요.')
+        return None
+    u, a = C(cfg, 'user_name'), C(cfg, 'ai_name')
+    hours = f'{int(gap)}시간' if gap >= 1 else f'{int(gap * 60)}분'
+    prompt = (fix_josa(f"지금은 {date_label(day)} {t.strftime('%H:%M')}. 마지막 대화 뒤로 {hours}쯤 지났어. "
+                       f"{a}이(가) {u}에게 먼저 메시지를 보내려고 해.\n\n") +
+              f"# 기억 (지금까지 알게 된 것)\n{memory(store)}\n\n"
+              f"# 최근 편지\n{clip((store['letters'].get(max(store['letters'] or [''])) or {}).get('body'), 400) or '(없음)'}\n\n"
+              f"# 대화 (마지막이 가장 최근)\n{history(store, cfg)}\n\n"
+              f"# 쓰는 법\n{names(cfg, P(cfg, 'nudge', '한동안 대화가 없었어. 지금 시간과 최근 대화에 어울리게, 짧은 말풍선 1~2개로 먼저 말을 걸어.'))}\n"
+              f"- 직전 대화를 그대로 되풀이하지 말고, 지금 시간대에 할 법한 말로.\n"
+              f"- 말풍선마다 줄을 바꿔. 메시지 본문만, 최대 {C(cfg, 'max_bubbles')}줄.\n"
+              f"{names(cfg, P(cfg, 'photo', PHOTO_RULE))}")
+    text, model = gemini(models(cfg, 'light'), system_prompt(cfg), prompt, temperature=float(C(cfg, 'temperature')),
+                         think_level=think(cfg, 'chat'))
+    at = stamp()
+    return {'chat': [{'id': new_id('a'), 'from': 'ai', 'text': b, 'at': at, 'model': model, 'nudge': True}
+                     for b in bubbles(cfg, text)]}
 
 
 # ---------------------------------------------------------------- 편지 · 답글
@@ -479,7 +559,8 @@ def make_memory(store, cfg, extra_chat=(), letter=None, force=False):
         return None
     if not rows and not letter:
         return None
-    convo = '\n'.join(f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: {r.get('text') or '(사진)'}" for r in rows[-200:])
+    convo = '\n'.join(f"[{r['at'][5:16].replace('T', ' ')}] {who(cfg, r)}: "
+                      f"{'(이모티콘)' if r.get('sticker') else r.get('text') or '(사진)'}" for r in rows[-200:])
     lt = f"\n\n# 오늘 쓴 편지\n{letter[1]}" if letter else ''
     u, a = C(cfg, 'user_name'), C(cfg, 'ai_name')
     prompt = (fix_josa(f"아래는 기존 기억과 그 뒤로 나눈 대화야. {a}이(가) {u}와(과) 대화할 때 참고할 기억을 ") +
@@ -551,7 +632,7 @@ def apply(store, patch):
 def main():
     global TZ
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'apply'])
+    ap.add_argument('mode', choices=['chat', 'letter', 'reply', 'memory', 'nudge', 'apply'])
     ap.add_argument('patch', nargs='?')
     ap.add_argument('--date', default='')
     ap.add_argument('--force', action='store_true')
@@ -581,6 +662,8 @@ def main():
         patch = make_letter(store, cfg, a.date or letter_day(), a.force)
     elif a.mode == 'reply':
         patch = make_reply(store, cfg, a.date or letter_day())
+    elif a.mode == 'nudge':
+        patch = make_nudge(store, cfg, a.force)
     else:
         mem = make_memory(store, cfg, force=True)
         patch = {'memory': mem} if mem else None

@@ -10,28 +10,32 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리'
+        description: 'chat = 답장 · letter = 오늘 편지 · reply = 편지 답글 · memory = 기억 다시 정리 · nudge = 먼저 말 걸기'
         required: true
         default: chat
         type: choice
-        options: [chat, letter, reply, memory]
+        options: [chat, letter, reply, memory, nudge]
       date:
         description: '편지 날짜 YYYY-MM-DD (비우면 오늘)'
         required: false
         default: ''
         type: string
       force:
-        description: '이미 있는 편지도 다시 쓰기'
+        description: '이미 있는 편지도 다시 쓰기 · 먼저 말 걸기는 조건 무시하고 바로'
         required: false
         default: false
         type: boolean
+  # 먼저 말 걸기: 30분마다 확인 (설정에서 켜야 실제로 보냄). 정각은 붐벼서 7분 · 37분
+  schedule:
+    - cron: '7,37 * * * *'
 
 permissions:
   contents: write
 
-# 한 번에 하나씩 (메시지 여러 번 보내도 차례로)
+# 한 번에 하나씩 (메시지 여러 번 보내도 차례로).
+# 예약 실행은 따로 줄을 세움: 같은 줄이면 기다리던 답장 실행이 취소될 수 있음 (저장 단계가 겹쳐도 안전하게 합침)
 concurrency:
-  group: ai
+  group: ${{ github.event_name == 'schedule' && 'ai-nudge' || 'ai' }}
   cancel-in-progress: false
 
 jobs:
@@ -47,7 +51,7 @@ jobs:
       AI_BACKEND: ${{ vars.AI_BACKEND }}
       GCP_PROJECT: ${{ vars.GCP_PROJECT }}
       GCP_LOCATION: ${{ vars.GCP_LOCATION }}
-      MODE: ${{ inputs.mode }}
+      MODE: ${{ inputs.mode || 'nudge' }}
       DAY: ${{ inputs.date }}
       FORCE: ${{ inputs.force }}
     steps:

@@ -108,8 +108,13 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .line { display: flex; align-items: flex-end; gap: 5px; }
 .row.me .line { flex-direction: row-reverse; }
 .time { font-size: 10.5px; color: var(--time); white-space: nowrap; flex: none; margin-bottom: 1px; }
+/* 시간 · 안 읽음 "1" 을 세로로 (카톡처럼 1 이 시간 위에) */
+.meta { display: flex; flex-direction: column; align-items: flex-start; flex: none; }
+.row.me .meta { align-items: flex-end; }
+.unread { font-size: 11px; font-weight: 700; color: var(--unread, #f2c200); line-height: 1.1; }
 
 .bubble {
+  font-size: var(--chat-fs, 15px);
   padding: 8px 11px; border-radius: 14px; line-height: 1.42; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; position: relative;
 }
@@ -156,11 +161,41 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   background: var(--panel); border-top: 1px solid var(--line);
 }
 body.typing-on .composer { padding-bottom: 7px; }
+.input-wrap { flex: 1; min-width: 0; display: flex; align-items: flex-end; background: var(--panel2); border-radius: 18px; }
 .composer textarea {
-  flex: 1; resize: none; border: 0; outline: 0; background: var(--panel2); border-radius: 18px; padding: 9px 14px;
+  flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; padding: 9px 4px 9px 14px;
   max-height: 140px; line-height: 1.4; min-height: 38px; font-size: 16px;
 }
 .composer .plus { color: var(--muted); }
+.composer .emo { color: var(--muted); flex: none; }
+.composer .emo.on { color: var(--text); }
+
+/* 이모티콘 창 (카톡처럼 입력칸 아래 키보드 자리) */
+.emo-panel { background: var(--panel); border-top: 1px solid var(--line); height: 270px; display: flex; flex-direction: column; }
+.emo-tabs { display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
+.emo-tabs button { padding: 8px 12px; font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.emo-tabs button.on { color: var(--text); font-weight: 700; border-bottom-color: var(--text); }
+.emo-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; padding: 8px; gap: 4px; align-content: start; -webkit-overflow-scrolling: touch; }
+.emo-grid.emoji { grid-template-columns: repeat(8, 1fr); }
+.emo-grid.emoji button { font-size: 26px; height: 44px; border-radius: 10px; }
+.emo-grid.sticker { grid-template-columns: repeat(4, 1fr); }
+.emo-grid.sticker button { aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; padding: 6px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.emo-grid.sticker img { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; -webkit-user-drag: none; }
+.emo-grid.sticker .add { border: 1.5px dashed var(--line); color: var(--muted); font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.emo-grid button:active { background: var(--panel2); }
+.emo-hint { grid-column: 1 / -1; color: var(--muted); font-size: 13px; line-height: 1.6; text-align: center; margin: 14px 0; }
+body.typing-on .emo-panel { display: none; }
+
+/* 이모티콘 · 큰 이모지 (말풍선 없이) */
+.stk-msg { width: 120px; height: 120px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.stk-msg img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; -webkit-user-drag: none; }
+.big-emoji { font-size: calc(var(--chat-fs, 15px) * 2.6); line-height: 1.15; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+/* 위 막대: 이름 아래 "입력 중…" */
+.who-txt { display: flex; flex-direction: column; min-width: 0; }
+.who-txt small { font-size: 11.5px; font-weight: 400; color: var(--time); margin-top: 1px; }
+
+.bg-prev { background-size: cover; }
 .send { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-text); display: grid; place-items: center; flex: none; }
 .send:disabled { opacity: .4; }
 .send svg { stroke-width: 2.4; width: 20px; height: 20px; }
@@ -250,13 +285,14 @@ summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 6px 0; }
 .empty { text-align: center; color: var(--muted); padding: 50px 10px; font-size: 14px; line-height: 1.6; }
 .paper {
   background: var(--paper); border-radius: 6px; padding: 28px 22px 32px; box-shadow: 0 2px 10px rgba(0, 0, 0, .08);
-  line-height: 2.05; font-size: 15.5px; white-space: pre-wrap; word-break: break-word;
+  line-height: 2.05; font-size: calc(var(--chat-fs, 15px) + .5px); white-space: pre-wrap; word-break: break-word;
   background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(2.05em - 1px), var(--paper-line) calc(2.05em - 1px), var(--paper-line) 2.05em);
-  background-position: 0 27px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  background-position: 0 28px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.paper .date { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+/* 날짜 줄이 편지지 한 줄 높이를 그대로 차지해야 글씨 크기를 바꿔도 줄이 맞음 */
+.paper .date { font-size: 13px; color: var(--muted); line-height: calc((var(--chat-fs, 15px) + .5px) * 2.05); }
 .thread { margin-top: 18px; }
-.reply { padding: 10px 12px; border-radius: 12px; margin: 8px 0; line-height: 1.5; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; }
+.reply { padding: 10px 12px; border-radius: 12px; margin: 8px 0; line-height: 1.5; white-space: pre-wrap; word-break: break-word; font-size: calc(var(--chat-fs, 15px) - .5px); }
 .reply.me { background: var(--me); color: var(--me-text); margin-left: 18%; }
 .reply.ai { background: var(--panel); border: 1px solid var(--line); margin-right: 18%; }
 .reply .t { font-size: 11px; opacity: .6; margin-top: 4px; }
@@ -329,7 +365,7 @@ html[data-theme="lavender"] {
 html[data-theme] .msgs { background: var(--bg); }
 html[data-theme] .chat-top { border-bottom: 1px solid var(--line); }
 html[data-theme="pink"] .bubble, html[data-theme="mint"] .bubble, html[data-theme="lavender"] .bubble {
-  border: 3.5px solid; border-radius: 13px !important; padding: 9px 14px; font-size: 15.5px;
+  border: 3.5px solid; border-radius: 13px !important; padding: 9px 14px; font-size: calc(var(--chat-fs, 15px) + .5px);
 }
 html[data-theme] .row.me .bubble { border-color: var(--me-border); }
 html[data-theme] .row.ai .bubble { border-color: var(--ai-border); }
@@ -338,7 +374,11 @@ html[data-theme] .chat-top .avatar, html[data-theme] .profile-row .avatar { bord
 html[data-theme] .name { color: #3a3a3a; }
 html[data-theme] .day span { color: #fff; background: rgba(0, 0, 0, .18); }
 html[data-theme] .composer { background: var(--bg); border-top: 0; padding-top: 9px; }
-html[data-theme] .composer textarea { background: var(--input); }
+html[data-theme] .composer .input-wrap { background: var(--input); }
+html[data-theme] .emo-panel { background: var(--bg); }
+html[data-theme="pink"] { --unread: #e57a98; }
+html[data-theme="mint"] { --unread: #3fae86; }
+html[data-theme="lavender"] { --unread: #8b6fd6; }
 html[data-theme] .composer .plus { background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0, 0, 0, .08); color: #555; }
 html[data-theme] .photo { border: 3.5px solid var(--ai-border); }
 html[data-theme] .row.me .photo { border-color: var(--me-border); }
@@ -364,3 +404,7 @@ html.deco-ai .row.ai.first .bubble::before { top: -40px; }
 .deco-row { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
 .deco-prev { width: 62px; height: 50px; border-radius: 10px; background: var(--panel2) center / contain no-repeat; border: 1px dashed var(--line); flex: none; }
 .deco-row .lbl { flex: 1; font-size: 14px; font-weight: 600; }
+
+/* 채팅방 배경 사진 (테마 배경보다 뒤에 있어야 이김) */
+html.has-bg .msgs, html.has-bg[data-theme] .msgs { background: var(--bg) var(--chat-bg) center / cover no-repeat; }
+html.has-bg .time, html.has-bg .more { text-shadow: 0 0 3px rgba(255, 255, 255, .8); }

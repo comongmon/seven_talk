@@ -18,8 +18,14 @@
         chat: '짧은 말풍선 1~3개. 메신저처럼 자연스럽게.',
         letter: '손편지. 500~900자. 오늘 나눈 이야기를 떠올리며.',
         reply: '짧은 추신. 2~5문장.',
-        photo: '아주 가끔(대화 여러 번에 한 번 정도), 상황에 어울릴 때만 사진을 보낼 수 있어. 그때는 말풍선 하나를 통째로 (사진: 무엇을 찍은 사진인지 짧은 설명) 형식으로 써. 괄호는 사진에만 써.'
+        photo: '아주 가끔(대화 여러 번에 한 번 정도), 상황에 어울릴 때만 사진을 보낼 수 있어. 그때는 말풍선 하나를 통째로 (사진: 무엇을 찍은 사진인지 짧은 설명) 형식으로 써. 괄호는 사진에만 써.',
+        nudge: '한동안 대화가 없었어. 지금 시간과 최근 대화에 어울리게, 짧은 말풍선 1~2개로 먼저 말을 걸어.'
     };
+    var PDEF = { on: false, gap_hours: 1, per_day: 3, quiet_from: 1, quiet_to: 8 };   // 먼저 말 걸기 기본값 (ai.py 와 같게)
+    var FONT_SIZES = [[13, '작게'], [15, '보통'], [17, '크게'], [19, '아주 크게']];
+    var EMOJIS = ('😀 😁 😂 🤣 😊 🥰 😍 😘 😉 😎 🤔 😳 🥺 😢 😭 😤 😡 😱 😴 🤗 🙄 😏 😅 😆 🙃 😇 🤭 🫠 🥲 😋 ' +
+        '👍 👏 🙏 💪 👋 🤝 ✌️ 👌 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 💕 💔 ✨ 🔥 🎉 🌸 ☀️ 🌙 ⭐ ☕ 🍰 🍜 🐶 🐱').split(' ');
+    var BIG_EMOJI_RE = /^(?:\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic})*️?\s*){1,3}$/u;
 
     var $ = function (s, r) { return (r || document).querySelector(s); };
     var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -165,19 +171,34 @@
                 root.classList.add('deco-' + who);
             }).catch(function () {});
         });
+        if (!t.bg) { root.classList.remove('has-bg'); root.style.removeProperty('--chat-bg'); }
+        else Core.imageURL(t.bg).then(function (u) {
+            if (!u) return;
+            root.style.setProperty('--chat-bg', 'url("' + u + '")');
+            root.classList.add('has-bg');
+        }).catch(function () {});
     }
     (function () { try { var n = localStorage.getItem('theme'); if (n) document.documentElement.setAttribute('data-theme', n); } catch (e) {} })();
 
-    // 꾸미기 그림은 투명 배경을 살려야 해서 PNG 로 줄여서 올림 (암호화는 Core.seal 그대로)
-    async function uploadPNG(file) {
-        var bmp = await createImageBitmap(file);
-        var s = Math.min(1, 240 / Math.max(bmp.width, bmp.height));
-        var c = document.createElement('canvas');
-        c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-        var blob = await new Promise(function (r) { c.toBlob(r, 'image/png'); });
-        var bytes = new Uint8Array(await blob.arrayBuffer());
-        var p = 'data/images/profile/deco_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.enc';
+    // 글씨 크기는 기기마다 따로 (폰 · PC 화면 크기가 달라서)
+    function fontSize() { var v = 15; try { v = +localStorage.getItem('fs') || 15; } catch (e) {} return v; }
+    function applyFS() { document.documentElement.style.setProperty('--chat-fs', fontSize() + 'px'); }
+    applyFS();
+
+    // 꾸미기 그림 · 이모티콘은 투명 배경을 살려야 해서 PNG 로 줄여서 올림 (움직이는 GIF 는 그대로). 암호화는 Core.seal 그대로
+    async function uploadPNG(file, max, prefix) {
+        var bytes;
+        if (file.type === 'image/gif' && file.size < 1500000) bytes = new Uint8Array(await file.arrayBuffer());
+        else {
+            var bmp = await createImageBitmap(file);
+            var s = Math.min(1, (max || 240) / Math.max(bmp.width, bmp.height));
+            var c = document.createElement('canvas');
+            c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            var blob = await new Promise(function (r) { c.toBlob(r, 'image/png'); });
+            bytes = new Uint8Array(await blob.arrayBuffer());
+        }
+        var p = 'data/images/' + (prefix || 'profile/deco_') + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.enc';
         await Core.api('/contents/' + p, { method: 'PUT', body: { message: '꾸미기', content: btoa(await Core.seal(bytes)), branch: 'main' } });
         return p;
     }
@@ -322,6 +343,9 @@
         if (st.tab !== 'chat') return;
         var keep = !toBottom && !atBottom(), prevTop = msgs.scrollTop;
         var rows = store.chat, start = Math.max(0, rows.length - st.shown), html = [];
+        st.readUpto = st.running ? st.runAt : (store.answered_upto || '');   // 답장 만드는 중이면 "읽음"
+        var status = $('#top-status');
+        if (status) status.hidden = !st.running;
         if (start > 0) html.push('<div class="more">위로 올리면 더 보여요</div>');
         if (!rows.length && st.loaded) html.push('<div class="empty">' + esc(aiName()) + '에게 첫 메시지를 보내 보세요.</div>');
         var lastMine = null;
@@ -351,17 +375,23 @@
     function rowHTML(r, first, showTime, retry) {
         var me = r.from === 'me', text = me ? noOOC(r.text) : String(r.text || ''), body;
         var cls = 'row ' + (me ? 'me' : 'ai') + (first ? ' first' : '') + (st.unsaved[r.id] ? ' pending' : '');
-        if (r.img) {
+        var unread = me && (text || r.img) && (r.at || '') > (st.readUpto || '');
+        if (r.sticker) {
+            body = '<div class="stk-msg" data-hold><img alt="이모티콘" data-src="' + esc(r.img) + '"></div>';
+        } else if (r.img) {
             body = '<div class="photo' + (r.land ? ' land' : '') + '" data-hold data-view="' + esc(r.img) + '"><img alt="사진" data-src="' + esc(r.img) + '"></div>';
             if (text) body += '</div><div class="line"><div class="bubble" data-hold>' + linkify(esc(text)) + '</div>';
         } else if (me && !text) {
             body = '<div class="chip" data-hold data-ooc>OOC</div>';
         } else if (!me && PHOTO_RE.test(text.trim())) {
             body = '<div class="photo card" data-hold><div class="cam">📷</div><div>' + esc(PHOTO_RE.exec(text.trim())[1]) + '</div></div>';
+        } else if (BIG_EMOJI_RE.test(text.trim())) {
+            body = '<div class="big-emoji" data-hold>' + esc(text.trim()) + '</div>';
         } else {
             body = '<div class="bubble" data-hold>' + linkify(esc(text)) + '</div>';
         }
-        var tail = (r.fav ? '<span class="fav-mark">♥</span>' : '') + (showTime && r.at ? '<span class="time">' + timeLabel(r.at) + '</span>' : '') +
+        var meta = (unread ? '<span class="unread">1</span>' : '') + (showTime && r.at ? '<span class="time">' + timeLabel(r.at) + '</span>' : '');
+        var tail = (r.fav ? '<span class="fav-mark">♥</span>' : '') + (meta ? '<span class="meta">' + meta + '</span>' : '') +
             (retry ? '<button class="retry" data-retry aria-label="다시 요청"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>' : '');
         var line = '<div class="line">' + body + tail + '</div>';
         if (me) return '<div class="' + cls + '" data-id="' + esc(r.id) + '"><div class="col">' + line + '</div></div>';
@@ -446,7 +476,7 @@
     function msgMenu(r) {
         if (!r) return;
         var shown = r.from === 'me' ? noOOC(r.text) : String(r.text || '');
-        sheet(shown || (r.img ? '(사진)' : '(OOC)'), [
+        sheet(shown || (r.sticker ? '(이모티콘)' : r.img ? '(사진)' : '(OOC)'), [
             { label: r.fav ? '♡ 하트 취소' : '♥ 하트', run: function () { patchMsg(r.id, function (x) { if (x.fav) delete x.fav; else x.fav = true; }); } },
             { label: '수정', run: function () { editMsg(r); } },
             { label: '복사', run: function () { copy(shown || r.text || ''); } },
@@ -541,9 +571,83 @@
         } catch (e) { toast('사진을 보내지 못했어요. ' + errMsg(e), 3000); }
     };
 
+    // ------------------------------------------------------------ 이모티콘 창 (이모지 · 내가 올린 이모티콘)
+    var emoPanel = $('#emo-panel'), emoGrid = $('#emo-grid');
+    st.emoTab = 'emoji';
+    function setEmo(open) {
+        emoPanel.hidden = !open;
+        $('#btn-emo').classList.toggle('on', open);
+        if (open) { if (isTouch) input.blur(); renderEmo(); }
+        setTimeout(scrollBottom, 50);
+    }
+    $('#btn-emo').onclick = function () { setEmo(emoPanel.hidden); };
+    input.addEventListener('focus', function () { if (isTouch && !emoPanel.hidden) setEmo(false); });
+    $$('[data-emo-tab]').forEach(function (b) {
+        b.onclick = function () {
+            st.emoTab = b.dataset.emoTab;
+            $$('[data-emo-tab]').forEach(function (x) { x.classList.toggle('on', x === b); });
+            renderEmo();
+        };
+    });
+    function renderEmo() {
+        if (st.emoTab === 'emoji') {
+            emoGrid.className = 'emo-grid emoji';
+            emoGrid.innerHTML = EMOJIS.map(function (e) { return '<button type="button" data-emoji="' + esc(e) + '">' + esc(e) + '</button>'; }).join('');
+            return;
+        }
+        var list = cfg.stickers || [];
+        emoGrid.className = 'emo-grid sticker';
+        emoGrid.innerHTML = '<button type="button" class="add" data-sticker-add aria-label="이모티콘 추가"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>추가</span></button>' +
+            list.map(function (p) { return '<button type="button" data-hold data-sticker="' + esc(p) + '"><img alt="" data-src="' + esc(p) + '"></button>'; }).join('') +
+            (list.length ? '' : '<p class="emo-hint">가지고 있는 이모티콘 그림을 올려 보세요.<br>투명 배경 PNG · 움직이는 GIF 모두 돼요. 꾹 누르면 지울 수 있어요.</p>');
+        $$('img[data-src]', emoGrid).forEach(loadImg);
+    }
+    emoGrid.addEventListener('click', function (e) {
+        if (holdFired) return;
+        var em = e.target.closest('[data-emoji]');
+        if (em) {   // 커서 자리에 넣기
+            var v = em.dataset.emoji, a = input.selectionStart == null ? input.value.length : input.selectionStart, b = input.selectionEnd == null ? a : input.selectionEnd;
+            input.value = input.value.slice(0, a) + v + input.value.slice(b);
+            input.selectionStart = input.selectionEnd = a + v.length;
+            autosize(input);
+            return;
+        }
+        if (e.target.closest('[data-sticker-add]')) { $('#file-sticker').click(); return; }
+        var stk = e.target.closest('[data-sticker]');
+        if (stk) sendSticker(stk.dataset.sticker);
+    });
+    bindHold(emoGrid, function (t) {
+        var p = t.dataset.sticker;
+        if (!p) return;
+        sheet('이모티콘', [{ label: '삭제', cls: 'danger', run: async function () {
+            try {
+                cfg = await Core.modifyJSON(CFG, {}, function (d) { d.stickers = (d.stickers || []).filter(function (x) { return x !== p; }); }, '이모티콘 삭제');
+                renderEmo();
+            } catch (e) { toast(errMsg(e)); }
+        } }]);
+    });
+    $('#file-sticker').onchange = async function () {
+        var files = Array.prototype.slice.call(this.files || []);
+        this.value = '';
+        if (!files.length) return;
+        toast('이모티콘 올리는 중…', 4000);
+        try {
+            var paths = [];
+            for (var i = 0; i < files.length; i++) paths.push(await uploadPNG(files[i], 360, 'sticker/'));
+            cfg = await Core.modifyJSON(CFG, {}, function (d) { d.stickers = (d.stickers || []).concat(paths); }, '이모티콘 추가');
+            toast('이모티콘을 추가했어요');
+            renderEmo();
+        } catch (e) { toast('올리지 못했어요. ' + errMsg(e), 3000); }
+    };
+    async function sendSticker(p) {
+        try { await addMine({ id: uid('m'), from: 'me', text: '', img: p, sticker: true, at: stamp() }); }
+        catch (e) { toast('보내지 못했어요. ' + errMsg(e), 3000); return; }
+        schedule();
+    }
+
     async function requestAI() {
         if (st.running) { st.again = true; return; }
-        st.running = true; st.failed = false;
+        st.running = true; st.failed = false; st.runAt = stamp();
         var wasBottom = atBottom();
         renderChat(wasBottom);
         var before = store.updated_at, nBefore = store.chat.filter(function (x) { return x.from === 'ai'; }).length, res;
@@ -569,7 +673,7 @@
     $('#btn-reload').onclick = function () { toast('새로 고치는 중…', 1000); loadAll(); };
     function snippet(t) { return t.length > 120 ? t.slice(0, 120) + '…' : t; }
     function resultBtn(r, q) {
-        var t = r.img ? '(사진) ' + noOOC(r.text) : (r.from === 'me' ? noOOC(r.text) : r.text) || '(OOC)';
+        var t = r.sticker ? '(이모티콘)' : r.img ? '(사진) ' + noOOC(r.text) : (r.from === 'me' ? noOOC(r.text) : r.text) || '(OOC)';
         var h = esc(snippet(t));
         if (q) h = h.replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, function (c) { return esc(c); }), 'gi'), function (m) { return '<mark>' + m + '</mark>'; });
         var b = document.createElement('button');
@@ -736,6 +840,7 @@
         if (p.indexOf('models.') === 0) return [];
         if (p.indexOf('prompt.') === 0) return '';
         if (p.indexOf('think.') === 0) return 'high';
+        if (p.indexOf('proactive.') === 0) return PDEF[p.slice(10)];
         return DEF[p] !== undefined ? DEF[p] : '';
     }
     var same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
@@ -754,7 +859,8 @@
         ['chat', '메시지 쓰는 법', '답장 쓰는 방식', false, PROMPT_DEF.chat],
         ['letter', '편지 쓰는 법', '편지 쓰는 방식', false, PROMPT_DEF.letter],
         ['reply', '답글 쓰는 법', '편지 답글 쓰는 방식', false, PROMPT_DEF.reply],
-        ['photo', '사진 규칙', "{ai}이(가) 사진 보내는 척하는 규칙. 사진을 아예 안 보내게 하려면 '사진은 보내지 마.'", false, PROMPT_DEF.photo]
+        ['photo', '사진 규칙', "{ai}이(가) 사진 보내는 척하는 규칙. 사진을 아예 안 보내게 하려면 '사진은 보내지 마.'", false, PROMPT_DEF.photo],
+        ['nudge', '먼저 말 거는 법', '{ai}이(가) 먼저 메시지를 보낼 때 쓰는 방식 (설정 → 먼저 말 걸기를 켜야 써요)', false, PROMPT_DEF.nudge]
     ];
     function field(p, label, desc, kind, extra) {
         extra = extra || {};
@@ -801,6 +907,14 @@
                 (t[0] !== 'kakao' ? ';border:1px solid #eee' : '') + '">' +
                 '<i style="background:' + t[3] + (t[5] ? ';border:2px solid ' + t[5] : '') + '"></i><b style="background:' + t[4] + (t[6] ? ';border:2px solid ' + t[6] : '') + '"></b></span>' + t[1] + '</button>';
         }).join('') + '</div><p class="hint">핑크 · 민트 · 라벤더는 흰 배경이고, 폰이 다크 모드여도 밝게 보여요.</p>' +
+            '<h3>채팅방 배경</h3><p class="hint">사진을 고르면 채팅방 뒤에 깔려요. 사진도 암호화돼서 올라가요.</p>' +
+            '<div class="deco-row"><div class="deco-prev bg-prev" id="bg-prev"></div><span class="lbl">배경 사진</span>' +
+            '<button class="btn" id="btn-bg">고르기</button>' + (tc.bg ? '<button class="btn danger" id="btn-bg-del">빼기</button>' : '') +
+            '<input type="file" accept="image/*" hidden id="file-bg"></div>' +
+            '<h3>글씨 크기</h3><p class="hint">채팅 · 편지 글씨 크기예요. 이 기기에만 적용돼요.</p>' +
+            '<div class="seg" id="fs-seg">' + FONT_SIZES.map(function (f) {
+                return '<button type="button" data-fs="' + f[0] + '" class="' + (fontSize() === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
+            }).join('') + '</div>' +
             '<h3>말풍선 꾸미기</h3><p class="hint">말풍선 위에 올릴 작은 그림(투명 배경 PNG 추천)을 직접 골라 주세요. 묶음의 첫 말풍선 위에 붙어요.</p>' +
             ['me', 'ai'].map(function (w) {
                 return '<div class="deco-row"><div class="deco-prev" id="deco-prev-' + w + '"></div><span class="lbl">' + (w === 'me' ? '내 말풍선' : esc(aiName()) + ' 말풍선') + '</span>' +
@@ -826,6 +940,14 @@
             field('memory_chars', '기억 길이', 'N자 안쪽', 'num', { min: 100, step: 50 }) +
             field('history', '읽을 대화 · 개수', '최근 N개', 'num', { min: 4, step: 1 }) +
             field('history_days', '읽을 대화 · 날짜', '최근 N일', 'num', { min: 0.5, step: 0.5 }) + '</div></div>');
+        // 먼저 말 걸기
+        h.push('<div class="card"><h2>먼저 말 걸기</h2>' +
+            toggleField('proactive.on', n('{ai}이(가) 먼저 메시지 보내기'), '마지막 대화 뒤 최소 간격이 지나면, 30분마다 확인해서 랜덤한 때에 먼저 말을 걸어요. 답장 안 한 채로는 두 번까지만 보내요.') +
+            '<div class="two">' + field('proactive.gap_hours', '최소 간격', '마지막 대화 뒤 N시간', 'num', { min: 1, step: 0.5 }) +
+            field('proactive.per_day', '하루 최대', 'N번', 'num', { min: 1, step: 1 }) +
+            field('proactive.quiet_from', '조용한 시간 · 시작', 'N시부터 (0~23)', 'num', { min: 0, max: 23, step: 1 }) +
+            field('proactive.quiet_to', '조용한 시간 · 끝', 'N시까지 (같으면 없음)', 'num', { min: 0, max: 23, step: 1 }) + '</div>' +
+            '<p class="hint">GitHub 예약 실행이라 몇 분~몇십 분 늦게 올 수 있어요. 앱이 켜져 있으면 1분 안에 화면에 나타나요.</p></div>');
         // 4. 기억
         var mem = store.memory || {}, log = (store.memory_log || []).slice().reverse();
         h.push('<div class="card"><h2>기억</h2><p class="hint">' + esc(n('{ai}이(가)')) + ' 대화할 때 참고하는 기억이에요. 직접 고쳐도 돼요.' +
@@ -838,6 +960,14 @@
             }).join('') + '</details>' : '') + '</div>');
         // 5. 보관함
         h.push('<div class="card"><h2>보관함</h2><p class="hint">지난달까지의 대화가 달마다 보관돼요.</p><div id="arch-list"><button class="btn" id="btn-arch">목록 불러오기</button></div></div>');
+        // 내보내기 · 백업
+        h.push('<div class="card"><h2>내보내기 · 백업</h2>' +
+            '<h3>대화 내보내기</h3><p class="hint">보관함까지 모든 대화와 편지를 읽기 좋은 글(.txt)로 저장해요.</p>' +
+            '<button class="btn" id="btn-export">대화 내보내기</button>' +
+            '<h3>백업</h3><p class="hint">설정 · 프롬프트 · 대화 · 편지 · 기억을 파일(.json) 하나로 받아요. 나중에 이 파일로 되돌릴 수 있어요.<br>' +
+            '<b>백업 파일은 암호화되지 않아요.</b> 안전한 곳에 보관하세요. 사진은 저장소에 그대로 남아 있어서 파일에는 안 들어가요.</p>' +
+            '<button class="btn" id="btn-backup">백업 파일 받기</button><button class="btn" id="btn-restore">백업에서 되돌리기</button>' +
+            '<input type="file" id="file-restore" accept=".json,application/json" hidden></div>');
         // 6. 이 기기
         var nOn = localStorage.getItem('notify') === '1' && 'Notification' in window && Notification.permission === 'granted';
         h.push('<div class="card"><h2>이 기기</h2>' +
@@ -856,6 +986,42 @@
     }
     function bindSettings() {
         setAvatar($('#set-avatar'));
+        // 글씨 크기 (이 기기만)
+        $$('[data-fs]', settingsEl).forEach(function (b) {
+            b.onclick = function () {
+                try { localStorage.setItem('fs', b.dataset.fs); } catch (e) {}
+                $$('[data-fs]', settingsEl).forEach(function (x) { x.classList.toggle('on', x === b); });
+                applyFS();
+            };
+        });
+        // 채팅방 배경
+        var bgp = themeCfg().bg;
+        if (bgp) Core.imageURL(bgp).then(function (u) { if (u) $('#bg-prev').style.backgroundImage = 'url("' + u + '")'; }).catch(function () {});
+        $('#btn-bg').onclick = function () { $('#file-bg').click(); };
+        $('#file-bg').onchange = async function () {
+            var f = this.files && this.files[0]; this.value = '';
+            if (!f) return;
+            toast('올리는 중…', 4000);
+            try {
+                var up = await Core.uploadImage(f, 'profile');
+                await saveTheme(function (t) { t.bg = up.path; }, '설정: 배경');
+                toast('배경을 바꿨어요');
+                if (!Object.keys(st.dirty).length) renderSettings();
+            } catch (e) { toast(errMsg(e), 3000); }
+        };
+        var bgDel = $('#btn-bg-del');
+        if (bgDel) bgDel.onclick = async function () {
+            try { await saveTheme(function (t) { delete t.bg; }, '설정: 배경'); if (!Object.keys(st.dirty).length) renderSettings(); }
+            catch (e) { toast(errMsg(e)); }
+        };
+        // 내보내기 · 백업
+        $('#btn-export').onclick = function () { runBusy(this, exportText); };
+        $('#btn-backup').onclick = function () { runBusy(this, backup); };
+        $('#btn-restore').onclick = function () { $('#file-restore').click(); };
+        $('#file-restore').onchange = function () {
+            var f = this.files && this.files[0]; this.value = '';
+            if (f) restore(f);
+        };
         $$('[data-theme-pick]', settingsEl).forEach(function (b) {
             b.onclick = async function () {
                 var n = b.dataset.themePick;
@@ -1025,9 +1191,89 @@
                 if (!t && !r.img) return;
                 if (r.at.slice(0, 10) !== day) { day = r.at.slice(0, 10); box.insertAdjacentHTML('beforeend', '<div class="day"><span>' + dateLabel(day) + '</span></div>'); }
                 box.insertAdjacentHTML('beforeend', '<div class="arch-row"><b>' + esc(r.from === 'ai' ? aiName() : '나') + '</b> <small>' + timeLabel(r.at) + '</small><br>' +
-                    (r.img ? '(사진) ' : '') + linkify(esc(t || '')) + '</div>');
+                    (r.sticker ? '(이모티콘)' : r.img ? '(사진) ' : '') + (r.sticker ? '' : linkify(esc(t || ''))) + '</div>');
             });
             modal({ title: label + ' 보관함', body: box });
+        } catch (e) { toast(errMsg(e), 3000); }
+    }
+
+    // ------------------------------------------------------------ 내보내기 · 백업
+    async function runBusy(btn, fn) {
+        var label = btn.textContent;
+        btn.disabled = true; btn.textContent = '준비하는 중…';
+        try { await fn(); } catch (e) { toast(errMsg(e), 3000); }
+        btn.disabled = false; btn.textContent = label;
+    }
+    async function readArchives() {   // { 'chat-2026-11.json': { month, chat } }
+        var out = {}, res = await Core.api('/contents/data/archive?ref=main&t=' + Date.now(), { raw: true });
+        if (res.status === 404) return out;
+        if (!res.ok) throw Object.assign(new Error('GitHub ' + res.status), { status: res.status });
+        var names = (await res.json()).map(function (f) { return f.name; }).filter(function (n) { return /^chat-\d{4}-\d{2}\.json$/.test(n); });
+        for (var i = 0; i < names.length; i++) out[names[i]] = (await Core.readJSON('data/archive/' + names[i], { chat: [] })).data;
+        return out;
+    }
+    async function saveFile(name, text, type) {
+        var blob = new Blob([text], { type: type });
+        if (isTouch && navigator.canShare && typeof File === 'function') {   // 아이폰 홈 화면 앱: 공유 창 → '파일에 저장'
+            var file = new File([blob], name, { type: type });
+            if (navigator.canShare({ files: [file] })) {
+                try { await navigator.share({ files: [file] }); return; }
+                catch (e) { if (e && e.name === 'AbortError') return; }
+            }
+        }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    }
+    async function exportText() {
+        var d = (await Core.readJSON(CHAT, EMPTY())).data || EMPTY(), arch = await readArchives(), byId = {};
+        Object.keys(arch).forEach(function (k) { (arch[k].chat || []).forEach(function (r) { byId[r.id] = r; }); });
+        (d.chat || []).forEach(function (r) { byId[r.id] = r; });
+        var rows = Object.keys(byId).map(function (k) { return byId[k]; }).sort(function (a, b) { return (a.at || '') < (b.at || '') ? -1 : 1; });
+        var me = cfg.user_name || START_USER_NAME, out = [aiName() + ' 님과 나눈 대화', '저장한 날짜 : ' + dateLabel(ymd()) + ' ' + timeLabel(stamp()), ''], day = '';
+        rows.forEach(function (r) {
+            var t = r.from === 'me' ? noOOC(r.text) : String(r.text || '');
+            if (r.sticker) t = '(이모티콘)';
+            else if (r.img) t = '(사진)' + (t ? ' ' + t : '');
+            if (!t || !r.at) return;
+            if (r.at.slice(0, 10) !== day) { day = r.at.slice(0, 10); out.push('', '--------------- ' + dateLabel(day) + ' ---------------'); }
+            out.push('[' + (r.from === 'ai' ? aiName() : me) + '] [' + timeLabel(r.at) + '] ' + t);
+        });
+        var days = Object.keys(d.letters || {}).sort();
+        if (days.length) {
+            out.push('', '', '=============== 편지 ===============');
+            days.forEach(function (k) {
+                var lt = d.letters[k];
+                out.push('', '[' + dateLabel(k) + ']', lt.body || '');
+                (lt.replies || []).forEach(function (r) { out.push('  └ ' + (r.from === 'me' ? me : aiName()) + ' (' + shortDate(r.at) + ') : ' + r.text); });
+            });
+        }
+        await saveFile('talk_' + ymd() + '.txt', out.join('\n'), 'text/plain;charset=utf-8');
+    }
+    async function backup() {
+        var data = {
+            app: 'seven_talk', version: 1, saved_at: stamp(),
+            config: (await Core.readJSON(CFG, {})).data,
+            chat: (await Core.readJSON(CHAT, EMPTY())).data,
+            archive: await readArchives()
+        };
+        await saveFile('talk_backup_' + ymd() + '.json', JSON.stringify(data, null, 1), 'application/json');
+    }
+    async function restore(file) {
+        var b;
+        try { b = JSON.parse(await file.text()); } catch (e) { toast('백업 파일을 읽지 못했어요', 3000); return; }
+        if (!b || b.app !== 'seven_talk' || !b.config || !b.chat) { toast('이 앱의 백업 파일이 아니에요', 3000); return; }
+        if (!(await confirmBox(shortDate(b.saved_at) + ' 백업으로 되돌릴까요? 지금 설정 · 대화 · 편지가 백업 내용으로 바뀌어요.', '되돌리기', true))) return;
+        toast('되돌리는 중…', 5000);
+        try {
+            await Core.modifyJSON(CFG, {}, function () { return b.config; }, '백업에서 되돌림: 설정');
+            await Core.modifyJSON(CHAT, EMPTY(), function () { b.chat.updated_at = stamp(); return b.chat; }, '백업에서 되돌림: 대화');
+            var names = Object.keys(b.archive || {}).filter(function (n) { return /^chat-\d{4}-\d{2}\.json$/.test(n); });
+            for (var i = 0; i < names.length; i++) await Core.modifyJSON('data/archive/' + names[i], {}, function () { return b.archive[names[i]]; }, '백업에서 되돌림: 보관함');
+            st.dirty = {}; $('#savebar').hidden = true;
+            await loadAll();
+            toast('백업으로 되돌렸어요');
         } catch (e) { toast(errMsg(e), 3000); }
     }
 
@@ -1035,6 +1281,16 @@
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible' && !$('#app').hidden && !st.running && !st.letterBusy) loadAll();
     });
+    // 켜져 있는 동안 1분마다: 캐릭터가 먼저 보낸 메시지가 있으면 화면에 띄움 (AI가 저장할 때만 updated_at 이 바뀜)
+    setInterval(async function () {
+        if (document.visibilityState !== 'visible' || $('#app').hidden || !st.loaded || st.running || st.letterBusy) return;
+        try {
+            var d = (await Core.readJSON(CHAT, EMPTY())).data;
+            if (!d || d.updated_at === store.updated_at || st.running) return;
+            setStore(d);
+            renderChat(false);
+        } catch (e) {}
+    }, 60000);
 
     boot();
 })();
